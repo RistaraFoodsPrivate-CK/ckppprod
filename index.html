@@ -357,6 +357,7 @@ code{background:#f1f3fa;padding:1px 5px;border-radius:4px;font-size:11px}
             <label><input type="checkbox" id="permDaily" checked> Daily Production</label>
             <label><input type="checkbox" id="permAdmin"> Admin Control</label>
             <label><input type="checkbox" id="permRecipes" checked> Recipe Master</label>
+            <label><input type="checkbox" id="permDailyEdit"> Daily Production Plan: Edit / Delete</label>
           </div>
           <details style="margin-bottom:14px;font-size:12px;color:#374151">
             <summary style="cursor:pointer;font-weight:700">Login already exists in Firebase? (optional)</summary>
@@ -369,7 +370,7 @@ code{background:#f1f3fa;padding:1px 5px;border-radius:4px;font-size:11px}
         <div class="panel">
           <div class="table-wrap"><table><thead><tr><th>Email</th><th>Role</th><th>Pages</th><th class="num"><button class="btn gray sm" onclick="loadAccessList()">Reload</button></th></tr></thead><tbody id="userBody"></tbody></table></div>
         </div>
-        <div class="note"><b>Viewer</b> can only look (nothing they change is saved). <b>Editor</b> can add and change data. <b>Admin</b> can do everything, including adding users. Removing a user stops them logging in straight away.
+        <div class="note"><b>Viewer</b> can only look (nothing they change is saved). <b>Editor</b> can add data. To allow a non-admin user to edit or remove rows in <b>Daily Production Plan</b>, tick <b>Daily Production Plan: Edit / Delete</b> while creating or editing that user's access. This permission is OFF by default. <b>Admin</b> can do everything, including adding users. Removing a user stops them logging in straight away.
           <details style="margin-top:8px"><summary style="cursor:pointer;font-weight:700">One-time Firebase rules needed for this list</summary>
           <div style="margin-top:6px">In Firebase &rarr; Realtime Database &rarr; Rules, add this block next to <code>"staff"</code> and <code>"app"</code>:<br>
           <code style="display:block;white-space:pre-wrap;margin-top:6px">"access": {
@@ -527,6 +528,7 @@ function makeUser(email,role,perms){
   else if(perms&&typeof perms==='object') p=Object.assign({},NONE,perms);
   else if(role==='editor') p=Object.assign({},NONE,{dashboard:true,load:true,daily:true,recipes:true});
   else p=Object.assign({},NONE,{dashboard:true,load:true});
+  p.dailyEdit = role==='admin' ? true : !!(perms && perms.dailyEdit);
   return {email,role:(role==='admin'||role==='editor')?role:'viewer',master:role==='admin',perms:p};
 }
 function friendlyAuthError(e){
@@ -558,7 +560,7 @@ async function login(){
     try{
       const acc=(await fbDb.ref('access/'+cred.user.uid).once('value')).val();
       if(acc&&acc.perms) perms=acc.perms;
-      else if(role==='admin'){ try{ await fbDb.ref('access/'+cred.user.uid).set({email:cred.user.email,role:'admin',perms:{dashboard:true,load:true,daily:true,admin:true,recipes:true},updatedAt:Date.now()}); }catch(_){} }
+      else if(role==='admin'){ try{ await fbDb.ref('access/'+cred.user.uid).set({email:cred.user.email,role:'admin',perms:{dashboard:true,load:true,daily:true,admin:true,recipes:true,dailyEdit:true},updatedAt:Date.now()}); }catch(_){} }
     }catch(_){ /* access rules not added yet: use role defaults */ }
     currentUser=makeUser(cred.user.email,role,perms); currentUser.uid=cred.user.uid;
     await cloudStart();
@@ -608,6 +610,8 @@ function userMsg(text,kind){
 function onUserRoleChange(){
   const isAdmin=document.getElementById('userRole').value==='admin';
   PAGE_KEYS.forEach(k=>{const c=document.getElementById(PERM_IDS[k]); c.disabled=isAdmin; if(isAdmin)c.checked=true;});
+  const editBox=document.getElementById('permDailyEdit');
+  if(editBox){editBox.disabled=isAdmin;if(isAdmin)editBox.checked=true;}
 }
 function clearUserForm(keepMsg){
   editingUid=null;
@@ -616,6 +620,7 @@ function clearUserForm(keepMsg){
   document.getElementById('userUid').value='';
   document.getElementById('userRole').value='editor';
   PAGE_KEYS.forEach(k=>{const c=document.getElementById(PERM_IDS[k]); c.disabled=false; c.checked=(k!=='admin');});
+  const editBox=document.getElementById('permDailyEdit'); if(editBox){editBox.disabled=false;editBox.checked=false;}
   document.getElementById('userSaveBtn').textContent='Save User';
   if(!keepMsg){const m=document.getElementById('userMsg'); if(m)m.classList.add('hidden');}
 }
@@ -658,6 +663,7 @@ async function saveUserAccess(){
   const uidManual=norm(document.getElementById('userUid').value);
   if(!email) return userMsg('Please enter the email.','err');
   const perms={}; PAGE_KEYS.forEach(k=>perms[k]=(role==='admin')?true:document.getElementById(PERM_IDS[k]).checked);
+  perms.dailyEdit = role==='admin' ? true : document.getElementById('permDailyEdit').checked;
   const btn=document.getElementById('userSaveBtn'); btn.disabled=true; userMsg('Saving...');
   try{
     let uid=editingUid||uidManual||null;
@@ -683,6 +689,7 @@ function editUser(i){
   document.getElementById('userUid').value='';
   document.getElementById('userRole').value=u.role;
   PAGE_KEYS.forEach(k=>{document.getElementById(PERM_IDS[k]).checked=!!u.perms[k];});
+  document.getElementById('permDailyEdit').checked=!!u.perms.dailyEdit;
   onUserRoleChange();
   document.getElementById('userSaveBtn').textContent='Update User';
   userMsg('Editing '+u.email+'. Change the role or pages, then click Update User.','info');
@@ -712,7 +719,7 @@ function renderUsers(){
     const isMe=u.uid===me;
     return `<tr><td><b>${esc(u.email)}</b>${isMe?' <span style="color:#6b7280">(you)</span>':''}</td>`
      +`<td><span class="pill">${esc(ROLE_LABELS[u.role]||u.role)}</span></td>`
-     +`<td>${tags.map(t=>`<span class="pill" style="margin:2px">${esc(t)}</span>`).join('')||'<span style="color:#94a3b8">No pages</span>'}</td>`
+     +`<td>${tags.map(t=>`<span class="pill" style="margin:2px">${esc(t)}</span>`).join('')||'<span style="color:#94a3b8">No pages</span>'}${u.role!=='admin'&&u.perms.dailyEdit?' <span class="pill" style="margin:2px">Daily Plan Edit/Delete</span>':''}</td>`
      +`<td class="num"><button class="btn gray sm" onclick="editUser(${i})">Edit</button> <button class="btn gray sm" onclick="resetUserPassword(${i})">Reset password</button>`
      +(isMe?'':` <button class="btn red sm" onclick="removeUserAccess(${i})">Remove</button>`)+`</td></tr>`;
   }).join('')||'<tr><td colspan="4" class="empty">No users listed yet.</td></tr>';
@@ -984,7 +991,8 @@ function addManualProduction(){
  renderProduction();renderDashboard();
  showMsg('prodMsg',`Manual row added for ${prod} on ${date} (B1 ${fmt(b1)}, B2 ${fmt(b2)}).`);
 }
-function editProduction(date,prod){if(!requireAdminPassword("edit production"))return;
+function canEditProduction(){return !!currentUser&&(currentUser.role==='admin'||!!(currentUser.perms&&currentUser.perms.dailyEdit));}
+function editProduction(date,prod){if(!canEditProduction())return alert('You do not have permission to edit the Daily Production Plan. Ask an Admin to enable Edit / Delete access.');
  const row=production.find(x=>x.date===date && x.prod===prod);
  if(!row)return;
  const oldB1=num(row.b1??row.qty),oldB2=num(row.b2??0);
@@ -1000,7 +1008,7 @@ function editProduction(date,prod){if(!requireAdminPassword("edit production"))r
  touchData(); save(); renderProduction(); renderDashboard();
  showMsg('prodMsg',`Production quantities updated for ${prod} on ${date}.`);
 }
-function deleteProduction(date,prod){if(!requireAdminPassword("remove production"))return;
+function deleteProduction(date,prod){if(!canEditProduction())return alert('You do not have permission to remove rows from the Daily Production Plan. Ask an Admin to enable Edit / Delete access.');
  if(!confirm(`Remove ${prod} (${date}) from production?`))return;
  production=production.filter(x=>!(x.date===date && x.prod===prod));
  touchData(); save();renderProduction();renderDashboard();
@@ -1015,7 +1023,8 @@ function renderProduction(){
  let b=document.getElementById('prodBody');
  if(!rows.length){b.innerHTML='<tr><td colspan="8" class="empty">No production uploaded yet. Upload a file or add a manual row above.</td></tr>';return}
  const LIM=400;
- let html=rows.slice(0,LIM).map(x=>`<tr><td>${esc(displayDate(x.date))}</td><td><b>${esc(x.prod)}</b> ${isProdActive(x.prod)?'':'<span class="status-inactive">INACTIVE</span>'}</td><td>${esc(x.uom)}</td><td class="num">${fmt(x.b1??x.qty)}</td><td class="num">${fmt(x.b2??0)}</td><td class="num">${fmt(round3(num(x.b1??x.qty)+num(x.b2??0)))}</td><td>${esc(x.source||'Upload')}</td><td style="white-space:nowrap"><button class="btn secondary sm" onclick="editProduction('${escAttr(x.date)}','${escAttr(x.prod)}')">Edit</button> <button class="btn red sm" onclick="deleteProduction('${escAttr(x.date)}','${escAttr(x.prod)}')">Remove</button></td></tr>`);
+ const canEdit=canEditProduction();
+ let html=rows.slice(0,LIM).map(x=>`<tr><td>${esc(displayDate(x.date))}</td><td><b>${esc(x.prod)}</b> ${isProdActive(x.prod)?'':'<span class="status-inactive">INACTIVE</span>'}</td><td>${esc(x.uom)}</td><td class="num">${fmt(x.b1??x.qty)}</td><td class="num">${fmt(x.b2??0)}</td><td class="num">${fmt(round3(num(x.b1??x.qty)+num(x.b2??0)))}</td><td>${esc(x.source||'Upload')}</td><td style="white-space:nowrap">${canEdit?`<button class="btn secondary sm" onclick="editProduction('${escAttr(x.date)}','${escAttr(x.prod)}')">Edit</button> <button class="btn red sm" onclick="deleteProduction('${escAttr(x.date)}','${escAttr(x.prod)}')">Remove</button>`:'<span style="color:#9aa0b5">No edit access</span>'}</td></tr>`);
  if(rows.length>LIM) html.push(`<tr><td colspan="8" class="empty">Showing first ${LIM} of ${rows.length} rows — pick a date above to see the rest.</td></tr>`);
  b.innerHTML=html.join('');
 }
